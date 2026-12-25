@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TypeStudio — 3D Typewriter Trainer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-theme="daylight">
+    <canvas id="scene-canvas" aria-label="3D Studio Typewriter Canvas"></canvas>
+
+    <!-- Minimal floating HUD -->
+    <header class="hud-top">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">TypeStudio</span>
+      </div>
+
+      <div class="stats-pill" aria-live="polite">
+        <div class="stat">
+          <span class="stat-label">WPM</span>
+          <span class="stat-value" id="stat-wpm">0</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat">
+          <span class="stat-label">ACC</span>
+          <span class="stat-value" id="stat-acc">100%</span>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat">
+          <span class="stat-label">WORDS</span>
+          <span class="stat-value" id="stat-words">0</span>
+        </div>
+        <div class="stat-divider" id="timer-divider" hidden></div>
+        <div class="stat" id="timer-stat" hidden>
+          <span class="stat-label">TIME</span>
+          <span class="stat-value" id="stat-time">30s</span>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <div class="quick-count" role="group" aria-label="Words shown at once">
+          <button type="button" class="pill-btn active" data-word-count="1">1W</button>
+          <button type="button" class="pill-btn" data-word-count="2">2W</button>
+          <button type="button" class="pill-btn" data-word-count="3">3W</button>
+        </div>
+
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-theme"
+          title="Toggle Studio Lighting"
+          aria-label="Toggle Studio Lighting"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="icon-sun">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="icon-moon" hidden>
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-restart"
+          title="Restart (Tab)"
+          aria-label="Restart session"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          id="btn-settings"
+          title="Studio Settings"
+          aria-label="Open Studio Settings"
+          aria-expanded="false"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Collapsible Settings Drawer -->
+    <aside class="settings-panel" id="settings-panel" hidden aria-label="Studio Settings">
+      <div class="panel-header">
+        <h2>Studio Settings</h2>
+        <button type="button" class="icon-btn small" id="btn-close-settings" aria-label="Close settings">✕</button>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-row">
+          <label for="setting-word-count">Words at once</label>
+          <span class="setting-val" id="val-word-count">1</span>
+        </div>
+        <input type="range" id="setting-word-count" min="1" max="6" step="1" value="1" />
+        <div class="range-ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div>
+      </div>
+
+      <div class="setting-group">
+        <label>Session mode</label>
+        <div class="segmented" id="mode-selector">
+          <button type="button" data-mode="flow" class="active">Flow</button>
+          <button type="button" data-mode="15">15s</button>
+          <button type="button" data-mode="30">30s</button>
+          <button type="button" data-mode="60">60s</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label>Word deck</label>
+        <div class="segmented" id="deck-selector">
+          <button type="button" data-deck="common" class="active">Common</button>
+          <button type="button" data-deck="studio">Studio</button>
+          <button type="button" data-deck="code">Code</button>
+          <button type="button" data-deck="custom">Custom</button>
+        </div>
+        <textarea
+          id="custom-text-input"
+          class="custom-textarea"
+          rows="3"
+          placeholder="Paste your own words or sentences here..."
+          hidden
+        ></textarea>
+      </div>
+
+      <div class="setting-group">
+        <label>Sound profile</label>
+        <div class="segmented" id="sound-selector">
+          <button type="button" data-sound="thock" class="active">Thock</button>
+          <button type="button" data-sound="typewriter">Typewriter</button>
+          <button type="button" data-sound="off">Mute</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-row">
+          <label for="setting-tilt">Keyboard slant</label>
+          <span class="setting-val" id="val-tilt">28°</span>
+        </div>
+        <input type="range" id="setting-tilt" min="12" max="44" step="1" value="28" />
+      </div>
+
+      <div class="setting-group toggle-list">
+        <label class="toggle-row">
+          <span>Highlight next key</span>
+          <input type="checkbox" id="setting-hint" checked />
+          <span class="toggle-switch"></span>
+        </label>
+        <label class="toggle-row">
+          <span>Subtle camera parallax</span>
+          <input type="checkbox" id="setting-parallax" checked />
+          <span class="toggle-switch"></span>
+        </label>
+      </div>
+    </aside>
+
+    <!-- Bottom unobtrusive prompt / active cue -->
+    <footer class="hud-bottom">
+      <div class="hint-chip" id="hint-chip">
+        <span>Start typing</span>
+        <span class="kbd-sep">•</span>
+        <span><kbd>Tab</kbd> restart</span>
+      </div>
+      <div class="shift-indicator" id="shift-indicator" hidden>Shift</div>
+    </footer>
+
+    <!-- Session Results Modal (Timed mode) -->
+    <div class="results-backdrop" id="results-modal" hidden>
+      <div class="results-card">
+        <p class="results-kicker">Session complete</p>
+        <div class="results-hero">
+          <span id="res-wpm">0</span>
+          <small>WPM</small>
+        </div>
+        <div class="results-grid">
+          <div>
+            <span class="res-label">Accuracy</span>
+            <strong id="res-acc">100%</strong>
+          </div>
+          <div>
+            <span class="res-label">Words</span>
+            <strong id="res-words">0</strong>
+          </div>
+          <div>
+            <span class="res-label">Keystrokes</span>
+            <strong id="res-keys">0</strong>
+          </div>
+          <div>
+            <span class="res-label">Errors</span>
+            <strong id="res-errors">0</strong>
+          </div>
+        </div>
+        <button type="button" class="primary-btn" id="btn-run-again">Type Again</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
