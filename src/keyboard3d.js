@@ -311,7 +311,7 @@ export class Keyboard3D {
           targetY: 0.22,
           isHeld: false,
           flashTimer: 0,
-          flashDuration: 0.26,
+          flashDuration: 0.19,
           flashColor: new THREE.Color(this.theme.pressOkEmissive)
         };
         this.keys.set(spec.code, entry);
@@ -379,17 +379,17 @@ export class Keyboard3D {
 
   pulseKey(code, state = 'neutral') {
     this.triggerKeyDown(code, state);
-    setTimeout(() => this.triggerKeyUp(code), 95);
+    setTimeout(() => this.triggerKeyUp(code), 65);
   }
 
   update(dt, elapsed) {
-    const lerpSpeed = Math.min(1, dt * 28);
-    const pulse = 0.72 + Math.sin(elapsed * 4.5) * 0.28;
+    const lerpSpeed = Math.min(1, dt * 42);
+    const pulse = 0.72 + Math.sin(elapsed * 5.2) * 0.28;
 
     // Tiny micro-recoil when typing hard/fast
-    this.recoil = THREE.MathUtils.lerp(this.recoil, 0, Math.min(1, dt * 16));
-    this.tiltPivot.rotation.x = this.baseTiltRad - this.recoil * 0.32;
-    this.tiltPivot.position.y = -this.recoil * 0.8;
+    this.recoil = THREE.MathUtils.lerp(this.recoil, 0, Math.min(1, dt * 26));
+    this.tiltPivot.rotation.x = this.baseTiltRad - this.recoil * 0.28;
+    this.tiltPivot.position.y = -this.recoil * 0.65;
 
     this.keys.forEach((entry, code) => {
       entry.currentY = THREE.MathUtils.lerp(entry.currentY, entry.targetY, lerpSpeed);

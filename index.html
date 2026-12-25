@@ -10,7 +10,6 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body data-theme="daylight">
     <canvas id="scene-canvas" aria-label="3D Studio Typewriter Canvas"></canvas>
@@ -49,7 +48,18 @@
           <button type="button" class="pill-btn active" data-word-count="1">1W</button>
           <button type="button" class="pill-btn" data-word-count="2">2W</button>
           <button type="button" class="pill-btn" data-word-count="3">3W</button>
+          <button type="button" class="pill-btn" id="btn-quick-para" title="Paragraph Mode">Para</button>
         </div>
+
+        <button
+          type="button"
+          class="finish-btn"
+          id="btn-finish"
+          title="Finish and view session summary"
+          hidden
+        >
+          Finish
+        </button>
 
         <button
           type="button"
@@ -114,8 +124,9 @@
 
       <div class="setting-group">
         <label>Session mode</label>
-        <div class="segmented" id="mode-selector">
+        <div class="segmented mode-grid" id="mode-selector">
           <button type="button" data-mode="flow" class="active">Flow</button>
+          <button type="button" data-mode="paragraph">Paragraph</button>
           <button type="button" data-mode="15">15s</button>
           <button type="button" data-mode="30">30s</button>
           <button type="button" data-mode="60">60s</button>
@@ -170,6 +181,19 @@
       </div>
     </aside>
 
+    <!-- Paragraph Mode Progress Strip -->
+    <div class="paragraph-strip" id="paragraph-strip" hidden aria-live="polite">
+      <div class="para-meta">
+        <span class="para-badge">Paragraph</span>
+        <span id="para-progress-label">0 / 0 words</span>
+        <span class="para-pct" id="para-progress-pct">0%</span>
+      </div>
+      <div class="para-bar-track">
+        <div class="para-bar-fill" id="para-bar-fill" style="width: 0%"></div>
+      </div>
+      <p class="para-preview" id="para-preview"></p>
+    </div>
+
     <!-- Bottom unobtrusive prompt / active cue -->
     <footer class="hud-bottom">
       <div class="hint-chip" id="hint-chip">
@@ -180,33 +204,90 @@
       <div class="shift-indicator" id="shift-indicator" hidden>Shift</div>
     </footer>
 
-    <!-- Session Results Modal (Timed mode) -->
+    <!-- Session Summary Dashboard Modal -->
     <div class="results-backdrop" id="results-modal" hidden>
-      <div class="results-card">
-        <p class="results-kicker">Session complete</p>
-        <div class="results-hero">
-          <span id="res-wpm">0</span>
-          <small>WPM</small>
+      <div class="results-card summary-card" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+        <div class="summary-header">
+          <div>
+            <p class="results-kicker" id="summary-kicker">Session complete</p>
+            <h2 class="summary-title" id="summary-title">Performance Summary</h2>
+          </div>
+          <button type="button" class="icon-btn small" id="btn-close-summary" aria-label="Close summary">✕</button>
         </div>
-        <div class="results-grid">
-          <div>
-            <span class="res-label">Accuracy</span>
-            <strong id="res-acc">100%</strong>
-          </div>
-          <div>
-            <span class="res-label">Words</span>
-            <strong id="res-words">0</strong>
-          </div>
-          <div>
-            <span class="res-label">Keystrokes</span>
-            <strong id="res-keys">0</strong>
-          </div>
-          <div>
-            <span class="res-label">Errors</span>
-            <strong id="res-errors">0</strong>
-          </div>
+
+        <div class="summary-layout">
+          <!-- Left Hemisphere: Metrics, Hardest Keys & Actions -->
+          <section class="summary-left">
+            <div class="hero-metric">
+              <span id="res-wpm">0</span>
+              <small>WPM</small>
+            </div>
+
+            <div class="metric-chips">
+              <div class="metric-chip">
+                <span class="res-label">Accuracy</span>
+                <strong id="res-acc">100%</strong>
+              </div>
+              <div class="metric-chip">
+                <span class="res-label">Raw WPM</span>
+                <strong id="res-raw">0</strong>
+              </div>
+              <div class="metric-chip">
+                <span class="res-label">Peak</span>
+                <strong id="res-peak">0</strong>
+              </div>
+              <div class="metric-chip">
+                <span class="res-label">Words</span>
+                <strong id="res-words">0</strong>
+              </div>
+              <div class="metric-chip">
+                <span class="res-label">Errors</span>
+                <strong id="res-errors">0</strong>
+              </div>
+              <div class="metric-chip">
+                <span class="res-label">Duration</span>
+                <strong id="res-duration">0s</strong>
+              </div>
+            </div>
+
+            <div class="missed-keys-row" id="missed-keys-row">
+              <span class="res-label">Hardest keys</span>
+              <div class="missed-keys-list" id="missed-keys-list">
+                <span class="clean-badge">Clean run — zero misses!</span>
+              </div>
+            </div>
+
+            <div class="summary-actions">
+              <button type="button" class="secondary-btn" id="btn-keep-going" hidden>Keep Typing</button>
+              <button type="button" class="primary-btn" id="btn-run-again">New Session</button>
+            </div>
+          </section>
+
+          <!-- Right Hemisphere: Stacked Speed & Accuracy Graphs -->
+          <section class="summary-right">
+            <div class="chart-card">
+              <div class="chart-header">
+                <span>Speed (WPM)</span>
+                <div class="chart-legend">
+                  <span><i class="dot wpm"></i>Net</span>
+                  <span><i class="dot raw"></i>Raw</span>
+                  <span><i class="dot err"></i>Miss</span>
+                </div>
+              </div>
+              <canvas id="chart-speed" class="summary-chart"></canvas>
+            </div>
+
+            <div class="chart-card">
+              <div class="chart-header">
+                <span>Accuracy (%)</span>
+                <div class="chart-legend">
+                  <span><i class="dot acc"></i>Trend</span>
+                </div>
+              </div>
+              <canvas id="chart-acc" class="summary-chart"></canvas>
+            </div>
+          </section>
         </div>
-        <button type="button" class="primary-btn" id="btn-run-again">Type Again</button>
       </div>
     </div>
 

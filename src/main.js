@@ -1,17 +1,19 @@
+import './style.css';
 import * as THREE from 'three';
 import { STUDIO_THEMES } from './themes.js';
 import { StudioScene } from './studioScene.js';
 import { Keyboard3D } from './keyboard3d.js';
 import { Words3D } from './words3d.js';
-import { getWordBatch, resetCustomCursor } from './words.js';
+import { getWordBatch, getParagraph, resetCustomCursor } from './words.js';
 import { soundEngine } from './sound.js';
+import { renderSpeedChart, renderAccuracyChart } from './charts.js';
 
 const STORAGE_KEY = 'typestudio_settings_v1';
 
 const DEFAULT_SETTINGS = {
   theme: 'daylight',
   wordCount: 1,
-  mode: 'flow', // 'flow' | '15' | '30' | '60'
+  mode: 'flow', // 'flow' | 'paragraph' | '15' | '30' | '60'
   deck: 'common', // 'common' | 'studio' | 'code' | 'custom'
   customText: '',
   sound: 'thock',
@@ -35,6 +37,10 @@ function saveSettings(settings) {
   } catch {
     // ignore storage quota errors
   }
+}
+
+function isTimedMode(mode) {
+  return mode === '15' || mode === '30' || mode === '60';
 }
 
 // App State
@@ -63,15 +69,22 @@ const session = {
   batchWords: [],
   targetText: '',
   cursorIndex: 0,
+  paragraphWords: [],
+  paragraphOffset: 0,
   startedAt: null,
   timerInterval: null,
+  sampleInterval: null,
   timeLeft: 0,
   isFinished: false,
+  pausedAt: null,
   correctChars: 0,
   errorChars: 0,
   totalKeystrokes: 0,
   wordsCompleted: 0,
-  pendingReset: false
+  pendingReset: false,
+  samples: [],
+  errorsInBucket: 0,
+  missedKeys: new Map()
 };
 
 // DOM Elements
@@ -84,6 +97,14 @@ const elTimerDivider = document.getElementById('timer-divider');
 const elHintChip = document.getElementById('hint-chip');
 const elShiftIndicator = document.getElementById('shift-indicator');
 
+const elParaStrip = document.getElementById('paragraph-strip');
+const elParaLabel = document.getElementById('para-progress-label');
+const elParaPct = document.getElementById('para-progress-pct');
+const elParaBarFill = document.getElementById('para-bar-fill');
+const elParaPreview = document.getElementById('para-preview');
+
+const elBtnQuickPara = document.getElementById('btn-quick-para');
+const elBtnFinish = document.getElementById('btn-finish');
 const elSettingsPanel = document.getElementById('settings-panel');
 const elBtnSettings = document.getElementById('btn-settings');
 const elBtnCloseSettings = document.getElementById('btn-close-settings');
@@ -101,12 +122,29 @@ const elHintToggle = document.getElementById('setting-hint');
 const elParallaxToggle = document.getElementById('setting-parallax');
 
 const elResultsModal = document.getElementById('results-modal');
+const elSummaryKicker = document.getElementById('summary-kicker');
+const elBtnCloseSummary = document.getElementById('btn-close-summary');
+const elBtnKeepGoing = document.getElementById('btn-keep-going');
 const elResWpm = document.getElementById('res-wpm');
 const elResAcc = document.getElementById('res-acc');
+const elResRaw = document.getElementById('res-raw');
+const elResPeak = document.getElementById('res-peak');
 const elResWords = document.getElementById('res-words');
-const elResKeys = document.getElementById('res-keys');
 const elResErrors = document.getElementById('res-errors');
+const elResDuration = document.getElementById('res-duration');
+const elChartSpeed = document.getElementById('chart-speed');
+const elChartAcc = document.getElementById('chart-acc');
+const elMissedKeysList = document.getElementById('missed-keys-list');
 const elBtnRunAgain = document.getElementById('btn-run-again');
+
+function computeMetrics(elapsedMs) {
+  const safeMin = Math.max(0.015, elapsedMs / 60000);
+  const wpm = Math.round((session.correctChars / 5) / safeMin);
+  const rawWpm = Math.round((session.totalKeystrokes / 5) / safeMin);
+  const attempts = session.correctChars + session.errorChars;
+  const acc = attempts === 0 ? 100 : Math.round((session.correctChars / attempts) * 100);
+  return { wpm, rawWpm, acc };
+}
 
 function syncUiFromSettings() {
   document.body.dataset.theme = settings.theme;
@@ -114,11 +152,15 @@ function syncUiFromSettings() {
   elIconSun.toggleAttribute('hidden', isDark);
   elIconMoon.toggleAttribute('hidden', !isDark);
 
+  const isPara = settings.mode === 'paragraph';
+  const isTimed = isTimedMode(settings.mode);
+
   elWordCountRange.value = String(settings.wordCount);
   elWordCountVal.textContent = String(settings.wordCount);
-  document.querySelectorAll('.quick-count .pill-btn').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.dataset.wordCount) === settings.wordCount);
+  document.querySelectorAll('.quick-count .pill-btn[data-word-count]').forEach((btn) => {
+    btn.classList.toggle('active', !isPara && Number(btn.dataset.wordCount) === settings.wordCount);
   });
+  elBtnQuickPara.classList.toggle('active', isPara);
 
   document.querySelectorAll('#mode-selector button').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mode === settings.mode);
@@ -141,15 +183,61 @@ function syncUiFromSettings() {
   elHintToggle.checked = settings.showHint;
   elParallaxToggle.checked = settings.parallax;
 
-  const isTimed = settings.mode !== 'flow';
   elTimerStat.hidden = !isTimed;
   elTimerDivider.hidden = !isTimed;
   if (isTimed && !session.startedAt) {
     elTime.textContent = `${settings.mode}s`;
   }
+
+  elParaStrip.hidden = !isPara;
+  elBtnFinish.hidden = !session.startedAt || session.isFinished;
+}
+
+function updateParagraphProgressUI() {
+  if (settings.mode !== 'paragraph') {
+    elParaStrip.hidden = true;
+    return;
+  }
+  elParaStrip.hidden = false;
+  const total = Math.max(1, session.paragraphWords.length);
+  const done = Math.min(total, session.wordsCompleted);
+  const pct = Math.round((done / total) * 100);
+
+  elParaLabel.textContent = `${done} / ${total} words`;
+  elParaPct.textContent = `${pct}%`;
+  elParaBarFill.style.width = `${pct}%`;
+
+  const upcomingStart = session.paragraphOffset + session.batchWords.length;
+  const upcoming = session.paragraphWords.slice(upcomingStart, upcomingStart + 12).join(' ');
+  elParaPreview.textContent = upcoming ? `Next: ${upcoming}${upcomingStart + 12 < total ? '…' : ''}` : 'Final phrase — finish strong!';
+}
+
+function loadParagraphIfNeeded() {
+  const full = getParagraph(settings.deck, settings.customText);
+  session.paragraphWords = full.split(' ').filter(Boolean);
+  session.paragraphOffset = 0;
 }
 
 function loadNextBatch() {
+  if (settings.mode === 'paragraph') {
+    if (session.paragraphWords.length === 0) {
+      loadParagraphIfNeeded();
+    }
+    const chunkSize = Math.max(2, Math.min(4, settings.wordCount === 1 ? 3 : settings.wordCount));
+    const slice = session.paragraphWords.slice(session.paragraphOffset, session.paragraphOffset + chunkSize);
+    if (slice.length === 0) {
+      finishSession('Paragraph complete', false);
+      return;
+    }
+    session.batchWords = slice;
+    session.targetText = slice.join(' ');
+    session.cursorIndex = 0;
+    words3d.setText(session.targetText, 0);
+    updateParagraphProgressUI();
+    updateTargetHint();
+    return;
+  }
+
   session.batchWords = getWordBatch(settings.deck, settings.wordCount, settings.customText);
   session.targetText = session.batchWords.join(' ');
   session.cursorIndex = 0;
@@ -160,84 +248,205 @@ function loadNextBatch() {
 function updateTargetHint() {
   const nextChar = session.targetText[session.cursorIndex];
   const needsShift = keyboard.setTargetChar(nextChar);
-  elShiftIndicator.hidden = !(settings.showHint && needsShift);
+  elShiftIndicator.toggleAttribute('hidden', !(settings.showHint && needsShift));
 }
 
 function updateStatsUI() {
   let wpm = 0;
+  let acc = 100;
   if (session.startedAt) {
-    const elapsedMin = Math.max(0.015, (performance.now() - session.startedAt) / 60000);
-    wpm = Math.round((session.correctChars / 5) / elapsedMin);
+    const endTime = session.pausedAt || performance.now();
+    const m = computeMetrics(endTime - session.startedAt);
+    wpm = m.wpm;
+    acc = m.acc;
   }
-  const attempts = session.correctChars + session.errorChars;
-  const acc = attempts === 0 ? 100 : Math.round((session.correctChars / attempts) * 100);
 
   elWpm.textContent = String(wpm);
   elAcc.textContent = `${acc}%`;
   elWords.textContent = String(session.wordsCompleted);
 
-  if (settings.mode !== 'flow') {
+  if (isTimedMode(settings.mode)) {
     elTime.textContent = `${Math.max(0, session.timeLeft)}s`;
+  }
+
+  if (settings.mode === 'paragraph') {
+    updateParagraphProgressUI();
+  }
+}
+
+function recordTelemetrySample(force = false) {
+  if (!session.startedAt) return;
+  const elapsedSec = (performance.now() - session.startedAt) / 1000;
+  if (!force && elapsedSec < 0.4) return;
+
+  const { wpm, rawWpm, acc } = computeMetrics(elapsedSec * 1000);
+  session.samples.push({
+    t: elapsedSec,
+    wpm,
+    rawWpm,
+    acc,
+    errorsInBucket: session.errorsInBucket
+  });
+  session.errorsInBucket = 0;
+}
+
+function stopIntervals() {
+  if (session.timerInterval) {
+    clearInterval(session.timerInterval);
+    session.timerInterval = null;
+  }
+  if (session.sampleInterval) {
+    clearInterval(session.sampleInterval);
+    session.sampleInterval = null;
   }
 }
 
 function startTimerIfNeeded() {
   if (session.startedAt) return;
   session.startedAt = performance.now();
+  session.pausedAt = null;
   elHintChip.classList.add('dimmed');
+  elBtnFinish.hidden = false;
 
-  if (settings.mode !== 'flow') {
+  // Baseline starting sample so even quick runs plot smoothly
+  session.samples = [{ t: 0, wpm: 0, rawWpm: 0, acc: 100, errorsInBucket: 0 }];
+  session.errorsInBucket = 0;
+
+  session.sampleInterval = setInterval(() => {
+    if (!session.isFinished && session.startedAt) {
+      recordTelemetrySample(false);
+    }
+  }, 850);
+
+  if (isTimedMode(settings.mode)) {
     session.timeLeft = Number(settings.mode);
     updateStatsUI();
     session.timerInterval = setInterval(() => {
       session.timeLeft -= 1;
       updateStatsUI();
       if (session.timeLeft <= 0) {
-        finishSession();
+        finishSession(`${settings.mode}s session complete`, false);
       }
     }, 1000);
   }
 }
 
-function finishSession() {
-  if (session.isFinished) return;
-  session.isFinished = true;
-  if (session.timerInterval) {
-    clearInterval(session.timerInterval);
-    session.timerInterval = null;
+function renderMissedKeys() {
+  const entries = Array.from(session.missedKeys.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+
+  if (entries.length === 0) {
+    elMissedKeysList.innerHTML = '<span class="clean-badge">Clean run — zero misses!</span>';
+    return;
   }
 
-  const elapsedMin = session.startedAt ? Math.max(0.05, Number(settings.mode) / 60) : 1;
-  const wpm = Math.round((session.correctChars / 5) / elapsedMin);
-  const attempts = session.correctChars + session.errorChars;
-  const acc = attempts === 0 ? 100 : Math.round((session.correctChars / attempts) * 100);
+  elMissedKeysList.innerHTML = '';
+  entries.forEach(([ch, count]) => {
+    const pill = document.createElement('span');
+    pill.className = 'missed-key-pill';
+    const label = ch === ' ' ? 'SPACE' : ch.toUpperCase();
+    pill.textContent = label + ' ';
+    const small = document.createElement('small');
+    small.textContent = `×${count}`;
+    pill.appendChild(small);
+    elMissedKeysList.appendChild(pill);
+  });
+}
 
+function redrawSummaryCharts() {
+  if (elResultsModal.hidden) return;
+  renderSpeedChart(elChartSpeed, session.samples);
+  renderAccuracyChart(elChartAcc, session.samples);
+}
+
+function finishSession(reasonLabel = 'Session summary', allowKeepGoing = true) {
+  if (session.isFinished) return;
+  const elapsedMs = session.startedAt
+    ? isTimedMode(settings.mode) && !allowKeepGoing
+      ? Number(settings.mode) * 1000
+      : performance.now() - session.startedAt
+    : 0;
+
+  if (session.startedAt) {
+    recordTelemetrySample(true);
+  }
+
+  session.isFinished = true;
+  session.pausedAt = performance.now();
+  stopIntervals();
+  elBtnFinish.hidden = true;
+
+  const { wpm, rawWpm, acc } = computeMetrics(elapsedMs);
+  const peakWpm = Math.max(wpm, ...session.samples.map((s) => s.wpm || 0));
+  const durationSec = Math.max(0, Math.round(elapsedMs / 1000));
+
+  elSummaryKicker.textContent = reasonLabel;
   elResWpm.textContent = String(wpm);
   elResAcc.textContent = `${acc}%`;
+  elResRaw.textContent = String(rawWpm);
+  elResPeak.textContent = String(peakWpm);
   elResWords.textContent = String(session.wordsCompleted);
-  elResKeys.textContent = String(session.totalKeystrokes);
   elResErrors.textContent = String(session.errorChars);
+  elResDuration.textContent = `${durationSec}s`;
+
+  const canResume = allowKeepGoing && (settings.mode === 'flow' || settings.mode === 'paragraph');
+  elBtnKeepGoing.hidden = !canResume;
+  elBtnRunAgain.textContent = settings.mode === 'paragraph' ? 'New Paragraph' : 'New Session';
+
+  renderMissedKeys();
   elResultsModal.hidden = false;
+
+  // Render HiDPI charts on next frame so modal layout dimensions are settled
+  requestAnimationFrame(() => redrawSummaryCharts());
+}
+
+function resumeSession() {
+  if (!session.isFinished || !session.pausedAt) {
+    elResultsModal.hidden = true;
+    return;
+  }
+  const pausedDuration = performance.now() - session.pausedAt;
+  if (session.startedAt) {
+    session.startedAt += pausedDuration;
+  }
+  session.pausedAt = null;
+  session.isFinished = false;
+  elResultsModal.hidden = true;
+  elBtnFinish.hidden = !session.startedAt;
+
+  session.sampleInterval = setInterval(() => {
+    if (!session.isFinished && session.startedAt) {
+      recordTelemetrySample(false);
+    }
+  }, 850);
 }
 
 function restartSession() {
-  if (session.timerInterval) {
-    clearInterval(session.timerInterval);
-    session.timerInterval = null;
-  }
+  stopIntervals();
   session.startedAt = null;
-  session.timeLeft = settings.mode !== 'flow' ? Number(settings.mode) : 0;
+  session.pausedAt = null;
+  session.timeLeft = isTimedMode(settings.mode) ? Number(settings.mode) : 0;
   session.isFinished = false;
   session.correctChars = 0;
   session.errorChars = 0;
   session.totalKeystrokes = 0;
   session.wordsCompleted = 0;
   session.pendingReset = false;
+  session.samples = [];
+  session.errorsInBucket = 0;
+  session.missedKeys.clear();
+  session.paragraphWords = [];
+  session.paragraphOffset = 0;
 
   resetCustomCursor();
   elHintChip.classList.remove('dimmed');
   elResultsModal.hidden = true;
+  elBtnFinish.hidden = true;
 
+  if (settings.mode === 'paragraph') {
+    loadParagraphIfNeeded();
+  }
   loadNextBatch();
   updateStatsUI();
 }
@@ -257,7 +466,6 @@ function handleCharacterInput(char, code) {
     keyboard.triggerKeyDown(code, 'correct');
     soundEngine.playKey({ isCorrect: true, isSpace: char === ' ' });
 
-    // Track completed word when crossing space boundary
     if (char === ' ') {
       session.wordsCompleted += 1;
     }
@@ -269,12 +477,23 @@ function handleCharacterInput(char, code) {
       soundEngine.playBatchComplete();
       updateTargetHint();
       updateStatsUI();
+
+      if (settings.mode === 'paragraph') {
+        session.paragraphOffset += session.batchWords.length;
+        if (session.paragraphOffset >= session.paragraphWords.length) {
+          session.pendingReset = false;
+          finishSession('Paragraph complete', false);
+          return;
+        }
+      }
+
+      // Snappy batch advance
       setTimeout(() => {
         if (!session.isFinished) {
           session.pendingReset = false;
           loadNextBatch();
         }
-      }, 170);
+      }, 55);
       return;
     }
 
@@ -282,6 +501,10 @@ function handleCharacterInput(char, code) {
     updateTargetHint();
   } else {
     session.errorChars += 1;
+    session.errorsInBucket += 1;
+    const prevMiss = session.missedKeys.get(expected) || 0;
+    session.missedKeys.set(expected, prevMiss + 1);
+
     words3d.markChar(session.cursorIndex, 'wrong');
     keyboard.triggerKeyDown(code, 'wrong');
     soundEngine.playKey({ isCorrect: false, isSpace: char === ' ' });
@@ -298,6 +521,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!elSettingsPanel.hidden) {
       toggleSettings(false);
+    } else if (!elResultsModal.hidden && !elBtnKeepGoing.hidden) {
+      resumeSession();
     }
     return;
   }
@@ -355,6 +580,10 @@ window.addEventListener('blur', () => {
   keyboard.keys.forEach((_, code) => keyboard.triggerKeyUp(code));
 });
 
+window.addEventListener('resize', () => {
+  redrawSummaryCharts();
+});
+
 // Allow clicking directly on the 3D keycaps
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
@@ -380,7 +609,7 @@ canvas.addEventListener('pointerdown', (e) => {
         ? entry.spec.shiftChar
         : entry.spec.char;
     handleCharacterInput(ch, code);
-    setTimeout(() => keyboard.triggerKeyUp(code), 110);
+    setTimeout(() => keyboard.triggerKeyUp(code), 85);
   } else {
     keyboard.pulseKey(code, 'neutral');
   }
@@ -404,28 +633,55 @@ elBtnTheme.addEventListener('click', () => {
   words3d.applyTheme(nextTheme);
   saveSettings(settings);
   syncUiFromSettings();
+  redrawSummaryCharts();
 });
 
+elBtnFinish.addEventListener('click', () => {
+  finishSession('Session summary', true);
+});
+
+elBtnCloseSummary.addEventListener('click', () => {
+  if (!elBtnKeepGoing.hidden) {
+    resumeSession();
+  } else {
+    restartSession();
+  }
+});
+
+elBtnKeepGoing.addEventListener('click', resumeSession);
 elBtnRestart.addEventListener('click', restartSession);
 elBtnRunAgain.addEventListener('click', restartSession);
 
 function setWordCount(count) {
   settings.wordCount = Math.max(1, Math.min(6, Number(count) || 1));
+  if (settings.mode === 'paragraph') {
+    settings.mode = 'flow';
+  }
   saveSettings(settings);
   syncUiFromSettings();
   if (!session.startedAt || session.cursorIndex === 0) {
-    loadNextBatch();
+    restartSession();
   } else {
     restartSession();
   }
 }
 
-document.querySelectorAll('.quick-count .pill-btn').forEach((btn) => {
+document.querySelectorAll('.quick-count .pill-btn[data-word-count]').forEach((btn) => {
   btn.addEventListener('click', () => setWordCount(btn.dataset.wordCount));
 });
 
+elBtnQuickPara.addEventListener('click', () => {
+  settings.mode = 'paragraph';
+  saveSettings(settings);
+  syncUiFromSettings();
+  restartSession();
+});
+
 elWordCountRange.addEventListener('input', (e) => {
-  setWordCount(e.target.value);
+  settings.wordCount = Math.max(1, Math.min(6, Number(e.target.value) || 1));
+  saveSettings(settings);
+  syncUiFromSettings();
+  restartSession();
 });
 
 document.querySelectorAll('#mode-selector button').forEach((btn) => {
@@ -450,8 +706,7 @@ elCustomText.addEventListener('input', () => {
   settings.customText = elCustomText.value;
   saveSettings(settings);
   if (settings.deck === 'custom') {
-    resetCustomCursor();
-    loadNextBatch();
+    restartSession();
   }
 });
 
@@ -487,6 +742,9 @@ elParallaxToggle.addEventListener('change', () => {
 
 // Initialize & Animation Loop
 syncUiFromSettings();
+if (settings.mode === 'paragraph') {
+  loadParagraphIfNeeded();
+}
 loadNextBatch();
 updateStatsUI();
 
@@ -505,7 +763,7 @@ function animate() {
 
   if (session.startedAt && !session.isFinished) {
     wpmTick += dt;
-    if (wpmTick > 0.35) {
+    if (wpmTick > 0.25) {
       wpmTick = 0;
       updateStatsUI();
     }

@@ -297,40 +297,40 @@ export class Words3D {
   }
 
   update(dt, elapsed) {
-    // Crisp pop-in transition for fresh word batch
+    // Snappy pop-in transition for fresh word batch
     if (this.introProgress < 1) {
-      this.introProgress = Math.min(1, this.introProgress + dt * 4.8);
+      this.introProgress = Math.min(1, this.introProgress + dt * 8.8);
     }
     const ease = 1 - Math.pow(1 - this.introProgress, 3);
-    const floatY = Math.sin(elapsed * 1.45) * 0.07;
-    this.group.position.y = 1.68 + floatY - (1 - ease) * 0.45;
-    this.group.rotation.x = 0.04 + (1 - ease) * 0.18;
+    const floatY = Math.sin(elapsed * 1.65) * 0.06;
+    this.group.position.y = 1.68 + floatY - (1 - ease) * 0.32;
+    this.group.rotation.x = 0.04 + (1 - ease) * 0.14;
 
-    // Smooth cursor slide & pulse
-    const cursorLerp = Math.min(1, dt * 22);
+    // Snappy cursor slide & pulse
+    const cursorLerp = Math.min(1, dt * 36);
     this.cursorMesh.position.lerp(this.cursorTargetPos, cursorLerp);
     this.cursorMesh.scale.x = THREE.MathUtils.lerp(this.cursorMesh.scale.x, this.cursorTargetWidth, cursorLerp);
-    this.cursorMat.emissiveIntensity = 0.48 + Math.sin(elapsed * 6.5) * 0.25;
+    this.cursorMat.emissiveIntensity = 0.5 + Math.sin(elapsed * 7.2) * 0.24;
 
     // Per-character tactile physics
     this.chars.forEach((item) => {
-      item.animY = THREE.MathUtils.lerp(item.animY, 0, Math.min(1, dt * 13));
-      item.pop = THREE.MathUtils.lerp(item.pop, 0, Math.min(1, dt * 15));
+      item.animY = THREE.MathUtils.lerp(item.animY, 0, Math.min(1, dt * 21));
+      item.pop = THREE.MathUtils.lerp(item.pop, 0, Math.min(1, dt * 24));
       if (item.shake > 0) {
-        item.shake = Math.max(0, item.shake - dt * 4.5);
+        item.shake = Math.max(0, item.shake - dt * 6.5);
       }
 
-      const shakeX = Math.sin(item.shake * Math.PI * 6) * item.shake * 0.24;
-      const currentLift = item.state === 'current' ? 0.18 + Math.sin(elapsed * 5) * 0.035 : 0;
+      const shakeX = Math.sin(item.shake * Math.PI * 6) * item.shake * 0.22;
+      const currentLift = item.state === 'current' ? 0.18 + Math.sin(elapsed * 5.6) * 0.03 : 0;
       const doneRecess = item.state === 'correct' ? -0.14 : 0;
-      const targetZ = item.state === 'current' ? 0.34 : doneRecess;
+      const targetZ = item.state === 'current' ? 0.36 : doneRecess;
 
       item.mesh.position.x = item.basePos.x + shakeX;
       item.mesh.position.y = item.basePos.y + item.animY + currentLift;
-      item.mesh.position.z = THREE.MathUtils.lerp(item.mesh.position.z, targetZ, Math.min(1, dt * 16));
+      item.mesh.position.z = THREE.MathUtils.lerp(item.mesh.position.z, targetZ, Math.min(1, dt * 26));
 
       const scaleTarget = (item.state === 'current' ? 1.07 : 1.0) + item.pop;
-      const s = THREE.MathUtils.lerp(item.mesh.scale.x, scaleTarget, Math.min(1, dt * 18));
+      const s = THREE.MathUtils.lerp(item.mesh.scale.x, scaleTarget, Math.min(1, dt * 26));
       item.mesh.scale.setScalar(s);
     });
   }
