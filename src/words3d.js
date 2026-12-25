@@ -79,8 +79,8 @@ export class Words3D {
     this.chars = [];
 
     const words = text.split(' ');
-    // Smart line wrapping when user picks more words (keep 1-3 on 1 crisp row if compact)
-    const maxLineUnits = words.length <= 2 ? 999 : 13.8;
+    // Keep 1-3 words on one clean horizontal row so they never climb into the top HUD/strips
+    const maxLineUnits = words.length <= 3 ? 999 : 18.5;
     const lines = [];
     let currentLine = [];
     let currentLineWidth = 0;
@@ -188,13 +188,13 @@ export class Words3D {
 
     // Scale dramatically so 1 word is BIG and heroic, and multi-word fits cleanly in frame
     const widthScale = MAX_STAGE_WIDTH / Math.max(widestLine, 4.8);
-    const wordBonusScale = words.length === 1 ? 1.24 : words.length === 2 ? 1.04 : 0.92;
-    const heightClamp = lines.length > 1 ? 0.82 : 1.26;
+    const wordBonusScale = words.length === 1 ? 1.2 : words.length === 2 ? 1.0 : 0.9;
+    const heightClamp = lines.length > 1 ? 0.78 : 1.22;
     const targetScale = Math.min(heightClamp, Math.min(widthScale, wordBonusScale));
     this.textContainer.scale.setScalar(targetScale);
 
-    // Subtle vertical centering offset
-    this.textContainer.position.y = lines.length > 1 ? 0.12 : -0.18;
+    // Subtle vertical centering offset (slight downward tuck keeps Para+Coach strips clear)
+    this.textContainer.position.y = lines.length > 1 ? -0.04 : -0.34;
 
     this.introProgress = 0;
     this.setActiveIndex(activeIndex);

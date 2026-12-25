@@ -44,6 +44,17 @@
       </div>
 
       <div class="hud-actions">
+        <button
+          type="button"
+          class="teach-toggle-btn"
+          id="btn-quick-teach"
+          title="Toggle Adaptive Teaching Mode"
+          aria-pressed="false"
+        >
+          <span class="teach-dot"></span>
+          <span>Teach</span>
+        </button>
+
         <div class="quick-count" role="group" aria-label="Words shown at once">
           <button type="button" class="pill-btn active" data-word-count="1">1W</button>
           <button type="button" class="pill-btn" data-word-count="2">2W</button>
@@ -126,7 +137,7 @@
         <label>Session mode</label>
         <div class="segmented mode-grid" id="mode-selector">
           <button type="button" data-mode="flow" class="active">Flow</button>
-          <button type="button" data-mode="paragraph">Paragraph</button>
+          <button type="button" data-mode="paragraph">Para</button>
           <button type="button" data-mode="15">15s</button>
           <button type="button" data-mode="30">30s</button>
           <button type="button" data-mode="60">60s</button>
@@ -169,6 +180,11 @@
 
       <div class="setting-group toggle-list">
         <label class="toggle-row">
+          <span>Teaching mode (drill misses)</span>
+          <input type="checkbox" id="setting-teach" />
+          <span class="toggle-switch"></span>
+        </label>
+        <label class="toggle-row">
           <span>Highlight next key</span>
           <input type="checkbox" id="setting-hint" checked />
           <span class="toggle-switch"></span>
@@ -192,6 +208,16 @@
         <div class="para-bar-fill" id="para-bar-fill" style="width: 0%"></div>
       </div>
       <p class="para-preview" id="para-preview"></p>
+    </div>
+
+    <!-- Teaching Mode Adaptive Coach Strip -->
+    <div class="coach-strip" id="coach-strip" hidden aria-live="polite">
+      <div class="coach-left">
+        <span class="coach-badge">Coach</span>
+        <span class="coach-status" id="coach-status">Drilling weak keys</span>
+        <div class="coach-keys" id="coach-keys"></div>
+      </div>
+      <button type="button" class="coach-reset-btn" id="btn-reset-coach" title="Reset learned weak-key profile">Reset</button>
     </div>
 
     <!-- Bottom unobtrusive prompt / active cue -->

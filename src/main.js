@@ -4,9 +4,10 @@ import { STUDIO_THEMES } from './themes.js';
 import { StudioScene } from './studioScene.js';
 import { Keyboard3D } from './keyboard3d.js';
 import { Words3D } from './words3d.js';
-import { getWordBatch, getParagraph, resetCustomCursor } from './words.js';
+import { getWordBatch, getParagraph, resetCustomCursor, WORD_DECKS } from './words.js';
 import { soundEngine } from './sound.js';
 import { renderSpeedChart, renderAccuracyChart } from './charts.js';
+import { coachEngine } from './coach.js';
 
 const STORAGE_KEY = 'typestudio_settings_v1';
 
@@ -14,6 +15,7 @@ const DEFAULT_SETTINGS = {
   theme: 'daylight',
   wordCount: 1,
   mode: 'flow', // 'flow' | 'paragraph' | '15' | '30' | '60'
+  teachMode: false, // independent toggle: works with 1W/2W/3W/Para/Timed
   deck: 'common', // 'common' | 'studio' | 'code' | 'custom'
   customText: '',
   sound: 'thock',
@@ -103,7 +105,13 @@ const elParaPct = document.getElementById('para-progress-pct');
 const elParaBarFill = document.getElementById('para-bar-fill');
 const elParaPreview = document.getElementById('para-preview');
 
+const elCoachStrip = document.getElementById('coach-strip');
+const elCoachStatus = document.getElementById('coach-status');
+const elCoachKeys = document.getElementById('coach-keys');
+const elBtnResetCoach = document.getElementById('btn-reset-coach');
+
 const elBtnQuickPara = document.getElementById('btn-quick-para');
+const elBtnQuickTeach = document.getElementById('btn-quick-teach');
 const elBtnFinish = document.getElementById('btn-finish');
 const elSettingsPanel = document.getElementById('settings-panel');
 const elBtnSettings = document.getElementById('btn-settings');
@@ -118,6 +126,7 @@ const elWordCountVal = document.getElementById('val-word-count');
 const elTiltRange = document.getElementById('setting-tilt');
 const elTiltVal = document.getElementById('val-tilt');
 const elCustomText = document.getElementById('custom-text-input');
+const elTeachToggle = document.getElementById('setting-teach');
 const elHintToggle = document.getElementById('setting-hint');
 const elParallaxToggle = document.getElementById('setting-parallax');
 
@@ -153,7 +162,10 @@ function syncUiFromSettings() {
   elIconMoon.toggleAttribute('hidden', !isDark);
 
   const isPara = settings.mode === 'paragraph';
+  const isTeach = Boolean(settings.teachMode);
   const isTimed = isTimedMode(settings.mode);
+
+  document.body.classList.toggle('mode-paragraph', isPara);
 
   elWordCountRange.value = String(settings.wordCount);
   elWordCountVal.textContent = String(settings.wordCount);
@@ -161,6 +173,9 @@ function syncUiFromSettings() {
     btn.classList.toggle('active', !isPara && Number(btn.dataset.wordCount) === settings.wordCount);
   });
   elBtnQuickPara.classList.toggle('active', isPara);
+  elBtnQuickTeach.classList.toggle('active', isTeach);
+  elBtnQuickTeach.setAttribute('aria-pressed', String(isTeach));
+  elTeachToggle.checked = isTeach;
 
   document.querySelectorAll('#mode-selector button').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mode === settings.mode);
@@ -190,7 +205,43 @@ function syncUiFromSettings() {
   }
 
   elParaStrip.hidden = !isPara;
+  elCoachStrip.hidden = !isTeach;
+  if (isTeach) updateCoachUI();
   elBtnFinish.hidden = !session.startedAt || session.isFinished;
+}
+
+function getCurrentWord() {
+  const before = session.targetText.slice(0, session.cursorIndex);
+  const start = before.lastIndexOf(' ') + 1;
+  const endRel = session.targetText.slice(start).indexOf(' ');
+  const end = endRel === -1 ? session.targetText.length : start + endRel;
+  return session.targetText.slice(start, end);
+}
+
+function updateCoachUI() {
+  if (!settings.teachMode) {
+    elCoachStrip.hidden = true;
+    return;
+  }
+  elCoachStrip.hidden = false;
+  const weakKeys = coachEngine.getWeakKeys(5);
+  elCoachKeys.innerHTML = '';
+
+  if (weakKeys.length === 0) {
+    elCoachStatus.textContent = 'Warming up — keep typing to detect weak keys';
+    return;
+  }
+
+  elCoachStatus.textContent = 'Drilling';
+  weakKeys.forEach((item) => {
+    const pill = document.createElement('span');
+    pill.className = 'coach-key-pill';
+    pill.textContent = item.char.toUpperCase() + ' ';
+    const small = document.createElement('small');
+    small.textContent = `${item.acc}%`;
+    pill.appendChild(small);
+    elCoachKeys.appendChild(pill);
+  });
 }
 
 function updateParagraphProgressUI() {
@@ -213,6 +264,13 @@ function updateParagraphProgressUI() {
 }
 
 function loadParagraphIfNeeded() {
+  if (settings.teachMode && coachEngine.getWeakKeys(5).length > 0) {
+    const extraPool = WORD_DECKS[settings.deck] || [];
+    const full = coachEngine.getAdaptiveParagraph(30, extraPool);
+    session.paragraphWords = full.split(' ').filter(Boolean);
+    session.paragraphOffset = 0;
+    return;
+  }
   const full = getParagraph(settings.deck, settings.customText);
   session.paragraphWords = full.split(' ').filter(Boolean);
   session.paragraphOffset = 0;
@@ -234,6 +292,17 @@ function loadNextBatch() {
     session.cursorIndex = 0;
     words3d.setText(session.targetText, 0);
     updateParagraphProgressUI();
+    updateTargetHint();
+    return;
+  }
+
+  if (settings.teachMode) {
+    const extraPool = WORD_DECKS[settings.deck] || [];
+    session.batchWords = coachEngine.getAdaptiveBatch(settings.wordCount, extraPool);
+    session.targetText = session.batchWords.join(' ');
+    session.cursorIndex = 0;
+    words3d.setText(session.targetText, 0);
+    updateCoachUI();
     updateTargetHint();
     return;
   }
@@ -462,21 +531,26 @@ function handleCharacterInput(char, code) {
 
   if (isCorrect) {
     session.correctChars += 1;
+    coachEngine.recordHit(expected);
     words3d.markChar(session.cursorIndex, 'correct');
     keyboard.triggerKeyDown(code, 'correct');
     soundEngine.playKey({ isCorrect: true, isSpace: char === ' ' });
 
     if (char === ' ') {
       session.wordsCompleted += 1;
+      const justFinished = session.targetText.slice(0, session.cursorIndex).split(' ').pop();
+      coachEngine.recordWordSuccess(justFinished);
     }
 
     session.cursorIndex += 1;
     if (session.cursorIndex >= session.targetText.length) {
       session.wordsCompleted += 1;
+      session.batchWords.forEach((w) => coachEngine.recordWordSuccess(w));
       session.pendingReset = true;
       soundEngine.playBatchComplete();
       updateTargetHint();
       updateStatsUI();
+      if (settings.teachMode) updateCoachUI();
 
       if (settings.mode === 'paragraph') {
         session.paragraphOffset += session.batchWords.length;
@@ -499,15 +573,18 @@ function handleCharacterInput(char, code) {
 
     words3d.setActiveIndex(session.cursorIndex);
     updateTargetHint();
+    if (settings.teachMode) updateCoachUI();
   } else {
     session.errorChars += 1;
     session.errorsInBucket += 1;
     const prevMiss = session.missedKeys.get(expected) || 0;
     session.missedKeys.set(expected, prevMiss + 1);
+    coachEngine.recordMiss(expected, getCurrentWord());
 
     words3d.markChar(session.cursorIndex, 'wrong');
     keyboard.triggerKeyDown(code, 'wrong');
     soundEngine.playKey({ isCorrect: false, isSpace: char === ' ' });
+    if (settings.teachMode) updateCoachUI();
   }
 
   updateStatsUI();
@@ -659,11 +736,14 @@ function setWordCount(count) {
   }
   saveSettings(settings);
   syncUiFromSettings();
-  if (!session.startedAt || session.cursorIndex === 0) {
-    restartSession();
-  } else {
-    restartSession();
-  }
+  restartSession();
+}
+
+function toggleTeachMode(forceValue) {
+  settings.teachMode = forceValue !== undefined ? Boolean(forceValue) : !settings.teachMode;
+  saveSettings(settings);
+  syncUiFromSettings();
+  restartSession();
 }
 
 document.querySelectorAll('.quick-count .pill-btn[data-word-count]').forEach((btn) => {
@@ -675,6 +755,19 @@ elBtnQuickPara.addEventListener('click', () => {
   saveSettings(settings);
   syncUiFromSettings();
   restartSession();
+});
+
+elBtnQuickTeach.addEventListener('click', () => toggleTeachMode());
+
+elTeachToggle.addEventListener('change', () => toggleTeachMode(elTeachToggle.checked));
+
+elBtnResetCoach.addEventListener('click', () => {
+  coachEngine.reset();
+  updateCoachUI();
+  if (settings.mode === 'paragraph') {
+    loadParagraphIfNeeded();
+  }
+  loadNextBatch();
 });
 
 elWordCountRange.addEventListener('input', (e) => {
