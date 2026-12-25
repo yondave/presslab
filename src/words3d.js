@@ -62,10 +62,11 @@ export class Words3D {
     geometry.computeBoundingBox();
     const bb = geometry.boundingBox;
     const width = Math.max(0.32, bb.max.x - bb.min.x);
-    // Align each glyph horizontally around 0 and keep a shared typography baseline at y=0
-    geometry.translate(-bb.min.x - width / 2, -bb.min.y, -TEXT_DEPTH / 2);
+    // Center horizontally around 0; preserve native typography baseline (y = 0)
+    // so descenders (g, j, p, q, y, comma, semicolon) drop naturally below the line
+    geometry.translate(-bb.min.x - width / 2, 0, -TEXT_DEPTH / 2);
 
-    const entry = { geometry, width };
+    const entry = { geometry, width, minY: bb.min.y };
     this.geoCache.set(ch, entry);
     return entry;
   }
@@ -170,6 +171,7 @@ export class Words3D {
             char: ch,
             isSpace: false,
             width: glyph.width,
+            minY: glyph.minY,
             mesh,
             material: mat,
             basePos: new THREE.Vector3(charX, lineY, 0),
@@ -285,7 +287,9 @@ export class Words3D {
       return;
     }
     this.cursorMesh.visible = true;
-    const yOffset = active.isSpace ? -0.18 : -0.26;
+    const yOffset = active.isSpace
+      ? -0.22
+      : Math.min(-0.26, (active.minY || 0) - 0.16);
     this.cursorTargetPos.set(active.basePos.x, active.basePos.y + yOffset, 0.16);
     this.cursorTargetWidth = Math.max(0.45, active.width * (active.isSpace ? 0.9 : 0.96));
   }
